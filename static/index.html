@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0b0b0c">
+<meta name="color-scheme" content="dark">
+<meta name="darkreader-lock">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Remote Screen</title>
+<link rel="manifest" href="/static/manifest.json">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-direct" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="7.5"/></symbol>
+    <symbol id="i-trackpad" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M3.5 15h17M12 15v4.5"/></symbol>
+    <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01M9.5 10h.01M12.5 10h.01M15.5 10h.01M8 14h8"/></symbol>
+    <symbol id="i-keys" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6"/></symbol>
+    <symbol id="i-zoom" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5M8.5 10.5h4M10.5 8.5v4"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+    <symbol id="i-rotate" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v4h-4"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M6 14.5l6-6 6 6"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9.5l6 6 6-6"/></symbol>
+  </defs>
+</svg>
+
+<div id="stage"><canvas id="screen" width="16" height="9"></canvas></div>
+
+<div id="bar">
+  <div class="seg" id="b-mode" role="group" aria-label="Touch mode">
+    <button data-mode="direct" title="Direct: touch where you want to click"><svg><use href="#i-direct"/></svg><span>Direct</span></button>
+    <button data-mode="trackpad" title="Trackpad: your phone is the touchpad"><svg><use href="#i-trackpad"/></svg><span>Trackpad</span></button>
+  </div>
+  <i class="sep"></i>
+  <button id="b-kbd" class="icon" title="Keyboard"><svg><use href="#i-keyboard"/></svg></button>
+  <div class="caps">
+    <button class="mod cap" data-code="ControlLeft">ctrl</button>
+    <button class="mod cap" data-code="AltLeft">alt</button>
+    <button class="mod cap" data-code="ShiftLeft">shift</button>
+    <button class="mod cap" data-code="MetaLeft">super</button>
+  </div>
+  <i class="sep"></i>
+  <button id="b-keys" class="icon" title="Special keys"><svg><use href="#i-keys"/></svg></button>
+  <button id="b-zoom" class="icon" title="Pan &amp; zoom the view (input paused)"><svg><use href="#i-zoom"/></svg></button>
+  <button id="b-settings" class="icon" title="Stream settings"><svg><use href="#i-sliders"/></svg></button>
+  <button id="b-full" class="icon" title="Fullscreen"><svg><use href="#i-expand"/></svg></button>
+  <span id="stats"></span>
+  <button id="b-hide" class="icon" title="Hide toolbar"><svg><use href="#i-up"/></svg></button>
+</div>
+<button id="b-show" title="Show toolbar"><svg><use href="#i-down"/></svg></button>
+
+<div id="keys" class="panel hidden">
+  <div class="group">
+    <h6>Keys</h6>
+    <div class="grid">
+      <button class="cap" data-key="Escape">esc</button><button class="cap" data-key="Tab">tab</button>
+      <button class="cap" data-key="Enter">enter</button><button class="cap" data-key="Backspace">bksp</button>
+      <button class="cap" data-key="Delete">del</button><button class="cap" data-key="Insert">ins</button>
+      <button class="cap" data-key="PrintScreen">prtsc</button><button class="cap" data-key="ContextMenu">menu</button>
+    </div>
+  </div>
+  <div class="group">
+    <h6>Navigate</h6>
+    <div class="grid">
+      <button class="cap" data-key="Home">home</button><button class="cap" data-key="ArrowUp">↑</button>
+      <button class="cap" data-key="End">end</button><button class="cap" data-key="PageUp">pg up</button>
+      <button class="cap" data-key="ArrowLeft">←</button><button class="cap" data-key="ArrowDown">↓</button>
+      <button class="cap" data-key="ArrowRight">→</button><button class="cap" data-key="PageDown">pg dn</button>
+    </div>
+  </div>
+  <div class="group">
+    <h6>Shortcuts</h6>
+    <div class="grid">
+      <button class="cap wide" data-combo="ControlLeft KeyC">copy</button>
+      <button class="cap wide" data-combo="ControlLeft KeyV">paste</button>
+      <button class="cap wide" data-combo="ControlLeft KeyZ">undo</button>
+      <button class="cap wide" data-combo="ControlLeft KeyA">select all</button>
+      <button class="cap wide" data-combo="AltLeft Tab">alt tab</button>
+      <button class="cap wide" data-combo="AltLeft F4">close</button>
+    </div>
+  </div>
+  <div class="group">
+    <h6>Media</h6>
+    <div class="grid">
+      <button class="cap" data-key="AudioVolumeDown">vol −</button><button class="cap" data-key="AudioVolumeUp">vol +</button>
+      <button class="cap" data-key="AudioVolumeMute">mute</button><button class="cap" data-key="MediaPlayPause">play</button>
+    </div>
+  </div>
+  <div class="group full">
+    <h6>Function</h6>
+    <div class="grid fkeys">
+      <button class="cap" data-key="F1">f1</button><button class="cap" data-key="F2">f2</button><button class="cap" data-key="F3">f3</button>
+      <button class="cap" data-key="F4">f4</button><button class="cap" data-key="F5">f5</button><button class="cap" data-key="F6">f6</button>
+      <button class="cap" data-key="F7">f7</button><button class="cap" data-key="F8">f8</button><button class="cap" data-key="F9">f9</button>
+      <button class="cap" data-key="F10">f10</button><button class="cap" data-key="F11">f11</button><button class="cap" data-key="F12">f12</button>
+    </div>
+  </div>
+</div>
+
+<div id="settings" class="panel hidden">
+  <h6>Stream</h6>
+  <label class="row"><span>Image quality</span><input id="s-quality" type="range" min="10" max="95" step="5"><output id="v-quality"></output></label>
+  <label class="row"><span>Resolution</span><select id="s-scale"></select></label>
+  <label class="row"><span>Frame rate</span>
+    <select id="s-fps">
+      <option value="5">5 fps</option><option value="10">10 fps</option><option value="15">15 fps</option>
+      <option value="24">24 fps</option><option value="30">30 fps</option><option value="60">60 fps</option>
+    </select>
+  </label>
+  <h6>Touch</h6>
+  <label class="row"><span>Trackpad speed</span><input id="s-speed" type="range" min="0.5" max="4" step="0.25"><output id="v-speed"></output></label>
+  <div class="foot"><button id="b-logout" class="link">Forget access key</button></div>
+</div>
+
+<div id="login" class="overlay hidden">
+  <form id="login-form">
+    <img src="/static/icon.svg" alt="" class="mark">
+    <h1>Enter access key</h1>
+    <p>It's shown in the Remote Screen window on the computer.</p>
+    <input id="token" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="········" inputmode="text">
+    <button type="submit" class="primary">Connect</button>
+    <p id="login-err"></p>
+  </form>
+</div>
+<div id="status" class="overlay hidden"><div id="status-text">Connecting</div></div>
+
+<textarea id="ime" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+<script src="/static/app.js"></script>
+</body>
+</html>

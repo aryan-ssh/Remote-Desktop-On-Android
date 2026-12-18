@@ -1,0 +1,4 @@
+aiohttp>=3.9
+qrcode>=7.4
+mss>=9.0 ; sys_platform == "win32" or sys_platform == "darwin"
+Pillow>=10 ; sys_platform == "win32" or sys_platform == "darwin"
