@@ -47,6 +47,10 @@ To quit, click **Stop sharing** in the computer's window.
 
 ## Use it away from home
 
+> **Experimental.** Viewing over the internet has been tested from a Linux computer to a browser. Internet access
+> on Windows, in the Android app, and controlling the mouse and keyboard through it are not tested yet.
+> [Reports](https://github.com/aryan-ssh/Remote-Desktop-On-Android/issues) are welcome.
+
 1. In the computer's window, turn on **Internet access**. The first time, this downloads Cloudflare's
    `cloudflared` (about 40 MB on Linux, 56 MB on Windows). The link appears after about 15 seconds.
 2. Scan the new QR code, or click **Copy link** and send the link to yourself.
@@ -110,3 +114,7 @@ Windows doesn't allow remote control of UAC prompts, admin windows or Ctrl+Alt+D
 --internet      start with Internet access on and print the link
 --no-window     terminal only
 ```
+
+## License
+
+[MIT](LICENSE)

@@ -4,8 +4,8 @@ set -euo pipefail
 SDK="${ANDROID_HOME:-$HOME/Android/Sdk}"
 BT="$SDK/build-tools/37.0.0"
 JAR="$SDK/platforms/android-34/android.jar"
-VERSION_CODE=3
-VERSION_NAME=1.2
+VERSION_CODE=4
+VERSION_NAME=1.3
 cd "$(dirname "$(readlink -f "$0")")"
 [[ -f "$JAR" && -x "$BT/aapt2" ]] || { echo "Android SDK not found at $SDK (need platforms;android-34 and build-tools;37.0.0)"; exit 1; }
 

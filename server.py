@@ -34,7 +34,7 @@ import capture  # noqa: E402
 import inputs  # noqa: E402
 import tunnel  # noqa: E402
 
-VERSION = "1.2"
+VERSION = "1.3"
 log = logging.getLogger("remote-screen")
 BASE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 STATIC = BASE / "static"
