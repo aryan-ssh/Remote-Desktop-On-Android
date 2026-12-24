@@ -2,6 +2,8 @@
 
 See and control your Linux or Windows computer from your phone or any browser, at home or over the internet.
 
+![A phone showing and controlling the desktop of the laptop behind it](docs/preview.webp)
+
 ## Installation
 
 ### 1. Get the code
