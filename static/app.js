@@ -41,6 +41,7 @@ function connect() {
   const sock = new WebSocket(`${proto}//${location.host}/ws?k=${encodeURIComponent(token)}`);
   ws = sock;
   sock.binaryType = 'arraybuffer';
+  let received = 0, drawn = 0;
   sock.onmessage = async (ev) => {
     if (typeof ev.data === 'string') {
       const m = JSON.parse(ev.data);
@@ -55,12 +56,16 @@ function connect() {
       return;
     }
     frames++; bytes += ev.data.byteLength;
+    const n = ++received;
     try {
       const bmp = await createImageBitmap(new Blob([ev.data], { type: 'image/jpeg' }));
-      if (bmp.width !== imgW || bmp.height !== imgH) {
-        imgW = canvas.width = bmp.width; imgH = canvas.height = bmp.height; layout();
+      if (n > drawn) {  // frames decode in parallel: never paint an older one over a newer one
+        drawn = n;
+        if (bmp.width !== imgW || bmp.height !== imgH) {
+          imgW = canvas.width = bmp.width; imgH = canvas.height = bmp.height; layout();
+        }
+        ctx.drawImage(bmp, 0, 0);
       }
-      ctx.drawImage(bmp, 0, 0);
       bmp.close();
     } catch (e) { /* corrupt frame: skip */ }
     if (sock === ws) send({ t: 'ack' });

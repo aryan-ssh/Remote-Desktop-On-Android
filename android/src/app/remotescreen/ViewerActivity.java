@@ -61,8 +61,7 @@ public class ViewerActivity extends Activity {
         Uri data = getIntent().getData();
         if (url == null && data != null) {  // opened from the QR code link
             url = data.toString();
-            MainActivity.remember(prefs,
-                    data.getHost(), data.getPort() > 0 ? data.getPort() : MainActivity.PORT, data.getHost());
+            MainActivity.remember(prefs, data);
         }
         if (url == null) { finish(); return; }
 
@@ -95,6 +94,9 @@ public class ViewerActivity extends Activity {
 
     private String errorPage(CharSequence why) {
         String u = TextUtils.htmlEncode(url);
+        String hint = MainActivity.isHttps(Uri.parse(url))
+                ? "Check that the computer is awake with Internet access on. The link changes each time it is turned on."
+                : "Check that Remote Screen is running on it and that you're on the same Wi-Fi.";
         return "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>"
                 + "<style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;align-items:center;"
                 + "justify-content:center;background:#0b0b0c;color:#ededef;font:14px/1.45 system-ui,sans-serif;"
@@ -106,7 +108,7 @@ public class ViewerActivity extends Activity {
                 + "font:600 15px system-ui,sans-serif;margin-top:8px}.p{background:#ededef;color:#000}"
                 + ".s{background:#121214;color:#a1a1a8;border:1px solid rgba(255,255,255,.12)}</style></head><body><main>"
                 + "<div class=dot></div><h1>Can't reach the computer</h1>"
-                + "<p>Check that Remote Screen is running on it and that you're on the same Wi-Fi.</p>"
+                + "<p>" + hint + "</p>"
                 + "<code>" + u + " &middot; " + TextUtils.htmlEncode(String.valueOf(why)) + "</code>"
                 + "<button class=p onclick=\"location.href='" + u + "'\">Try again</button>"
                 + "<button class=s onclick='history.back()'>Back</button></main></body></html>";

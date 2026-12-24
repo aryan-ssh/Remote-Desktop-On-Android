@@ -86,6 +86,7 @@
     font: 600 1.75rem/1 var(--mono); letter-spacing: .14em; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis;
     background: linear-gradient(180deg, #fff, #c9c9d1); -webkit-background-clip: text; background-clip: text; color: transparent;
   }
+  .key.long { font-size: 1.05rem; letter-spacing: .04em; line-height: 1.75rem; }
   .tiny { width: 2rem; height: 2rem; border-radius: .6rem; display: inline-flex; align-items: center; justify-content: center; color: var(--t3); flex: none; transition: background .15s, color .15s; }
   .tiny:hover { background: var(--s3); color: var(--t1); }
   select {
@@ -186,6 +187,7 @@
   <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></symbol>
   <symbol id="i-laptop" viewBox="0 0 24 24"><rect x="4.5" y="5" width="15" height="10.5" rx="1.5"/><path d="M2.5 19h19"/></symbol>
   <symbol id="i-hand" viewBox="0 0 24 24"><path d="M8 12.5V6.8a1.4 1.4 0 0 1 2.8 0v5"/><path d="M10.8 11V5.3a1.4 1.4 0 0 1 2.8 0V11"/><path d="M13.6 11V6.6a1.4 1.4 0 0 1 2.8 0V13c0 4-2.5 6.5-5.6 6.5-2.4 0-3.8-1.2-5-3.4l-1.4-2.6a1.3 1.3 0 0 1 2.2-1.4L8 13.5"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17"/><path d="M12 3.5c2.3 2.4 3.4 5.2 3.4 8.5s-1.1 6.1-3.4 8.5c-2.3-2.4-3.4-5.2-3.4-8.5s1.1-6.1 3.4-8.5z"/></symbol>
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/></symbol>
   <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
   <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v4h-4"/></symbol>
@@ -213,7 +215,7 @@
         <div class="label">Address</div>
         <select id="urls"></select>
       </div>
-      <div class="hint">Scan with the Remote Screen app or your phone's camera.</div>
+      <div class="hint" id="hint">Scan with the Remote Screen app or your phone's camera.</div>
     </div>
   </section>
 
@@ -223,6 +225,11 @@
         <span class="tile" id="ctl-tile"><svg class="ic"><use href="#i-hand"/></svg></span>
         <div class="grow"><div class="title">Remote control</div><div class="sub" id="ctl-sub">Let connected devices use mouse and keyboard</div></div>
         <label class="switch"><input type="checkbox" id="control"><span></span></label>
+      </div>
+      <div class="row">
+        <span class="tile" id="net-tile"><svg class="ic"><use href="#i-globe"/></svg></span>
+        <div class="grow"><div class="title">Internet access</div><div class="sub" id="net-sub">Connect from anywhere with a private link</div></div>
+        <label class="switch"><input type="checkbox" id="internet" aria-label="Internet access"><span></span></label>
       </div>
     </section>
 
@@ -246,7 +253,15 @@ const $ = (id) => document.getElementById(id);
 const post = (action, body = {}) => fetch('/api/' + action, {
   method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Remote-Screen': '1' }, body: JSON.stringify(body),
 });
-let st = null, chosen = 0;
+let st = null, chosen = 0, urls = [], hadInternet = false;
+const HINT = $('hint').textContent;
+const NET = {
+  off: () => 'Connect from anywhere with a private link',
+  downloading: (n) => `Downloading cloudflared (first time only): ${n.percent}%`,
+  starting: () => 'Creating a link, this takes about 15 seconds',
+  on: () => 'Anyone with the link can connect',
+  error: (n) => n.error,
+};
 
 function device(ua) {
   if (/RemoteScreenApp/.test(ua)) return ['i-phone', 'Android app'];
@@ -266,17 +281,31 @@ function flash(btn, text) {
 function render() {
   $('host').textContent = st.host;
   $('os').textContent = [st.os.split(' ').slice(0, 2).join(' ').replace(/(\d+\.\d+)\S*/, '$1'), st.capture, st.input].filter(Boolean).join(' · ');
-  $('key').textContent = st.key;
-  const sel = $('urls');
-  const opts = st.urls.map((u) => new URL(u).host);
+  const net = st.internet, sel = $('urls');
+  urls = net.url ? [...st.urls, net.url] : st.urls;
+  if (!!net.url !== hadInternet) {  // show the new link right away, and go back to the LAN when it's gone
+    hadInternet = !!net.url;
+    chosen = hadInternet ? urls.length - 1 : 0;
+    sel.value = chosen;
+  }
+  const opts = urls.map((u) => new URL(u).host);
   if (sel.options.length !== opts.length || [...sel.options].some((o, i) => o.text !== opts[i])) {
     sel.innerHTML = '';
     opts.forEach((o, i) => sel.add(new Option(o, i)));
     chosen = Math.min(chosen, Math.max(0, opts.length - 1));
     sel.value = chosen;
   }
-  const qrsrc = '/api/qr.svg?u=' + encodeURIComponent(st.urls[chosen] || '');
+  const qrsrc = '/api/qr.svg?u=' + encodeURIComponent(urls[chosen] || '');
   if ($('qr').dataset.src !== qrsrc) { $('qr').dataset.src = qrsrc; $('qr').src = qrsrc; }
+
+  const remote = !!net.url && urls[chosen] === net.url;
+  $('key').textContent = remote ? new URL(net.url).searchParams.get('k') : st.key;
+  $('key').classList.toggle('long', remote);
+  $('hint').textContent = remote ? 'Works from any network. The link changes each time internet access is turned on.' : HINT;
+
+  if (!switching) $('internet').checked = !['off', 'error'].includes(net.state);
+  $('net-tile').classList.toggle('on', net.state === 'on');
+  $('net-sub').textContent = NET[net.state](net);
 
   $('control').checked = st.control && st.control_available;
   $('control').disabled = !st.control_available;
@@ -288,7 +317,7 @@ function render() {
   $('count').textContent = n ? String(n).padStart(2, '0') : '';
   const box = $('clients');
   box.innerHTML = '';
-  if (!n) box.innerHTML = '<div class="empty"><svg class="ic"><use href="#i-wifi"/></svg><b>No one is connected</b><span>Waiting for a phone or browser on your network</span></div>';
+  if (!n) box.innerHTML = '<div class="empty"><svg class="ic"><use href="#i-wifi"/></svg><b>No one is connected</b><span>Waiting for a phone or browser</span></div>';
   for (const c of st.clients) {
     const [ico, kind] = device(c.agent);
     const row = document.createElement('div');
@@ -297,7 +326,7 @@ function render() {
       <div class="grow"><div class="title"></div><div class="sub mono"></div></div>
       <button class="ghost">Disconnect</button>`;
     row.querySelector('.title').textContent = kind;
-    row.querySelector('.sub').textContent = `${c.addr} · ${ago(c.since)}`;
+    row.querySelector('.sub').textContent = `${c.addr} · ${c.internet ? 'internet · ' : ''}${ago(c.since)}`;
     row.querySelector('button').onclick = () => post('kick', { id: c.id }).then(refresh);
     box.appendChild(row);
   }
@@ -323,8 +352,22 @@ async function copy(text, btn, label) {
 }
 $('urls').onchange = (e) => { chosen = +e.target.value; render(); };
 $('control').onchange = (e) => post('control', { on: e.target.checked }).then(refresh);
-$('copy').onclick = () => copy(st.urls[chosen], $('copy'), 'Copied');
-$('copy-key').onclick = () => copy(st.key, $('copy-key'));
+let switching = false;
+$('internet').onchange = async (e) => {
+  const on = e.target.checked;
+  if (on && !confirm('Turn on internet access?\n\n'
+      + 'This creates a private link that works from any network. Anyone who has the link can see and control this computer, '
+      + 'so only share it with people you trust.\n\n'
+      + 'The connection goes through Cloudflare. It is encrypted on the way there and back, but Cloudflare itself could see it.')) {
+    e.target.checked = false;
+    return;
+  }
+  switching = true;
+  try { await post('internet', { on }); } finally { switching = false; }
+  refresh();
+};
+$('copy').onclick = () => copy(urls[chosen], $('copy'), 'Copied');
+$('copy-key').onclick = () => copy($('key').textContent, $('copy-key'));
 $('newkey').onclick = async () => {
   if (!confirm('Create a new access key? Connected devices are disconnected and need the new key.')) return;
   const r = await post('newkey');

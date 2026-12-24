@@ -1,6 +1,6 @@
 # Remote Screen
 
-See and control your Linux or Windows computer from your phone, or from any browser on your network.
+See and control your Linux or Windows computer from your phone or any browser, at home or over the internet.
 
 ## Installation
 
@@ -43,6 +43,23 @@ On Wayland you also need `grim`, and a wlroots compositor such as Hyprland or Sw
 
 To quit, click **Stop sharing** in the computer's window.
 
+## Use it away from home
+
+1. In the computer's window, turn on **Internet access**. The first time, this downloads Cloudflare's
+   `cloudflared` (about 40 MB on Linux, 56 MB on Windows). The link appears after about 15 seconds.
+2. Scan the new QR code, or click **Copy link** and send the link to yourself.
+3. Open the link on any network, in a browser or with **Connect by address** in the Android app.
+
+You don't need an account or any router changes. Two things to know before you leave:
+
+- The link stops working when you turn Internet access off, quit Remote Screen or restart the computer,
+  and the next one is different.
+- The computer has to stay awake, so turn off automatic sleep.
+
+**For an address that never changes**, install [Tailscale](https://tailscale.com/download) on the computer and
+the phone and sign in to the same account on both. Then connect to the computer's `100.x.y.z` address, which
+Remote Screen lists next to the others. Internet access can stay off.
+
 ## Controls
 
 | Action       | Direct mode (default) | Trackpad mode      |
@@ -60,7 +77,12 @@ as screenshots, turn that off in its settings.
 ## Security
 
 Anyone on your network with the access key can control the computer. Click **New access key** to
-revoke access. Traffic isn't encrypted, so only use networks you trust, or a VPN such as Tailscale.
+revoke access. Traffic on your own network isn't encrypted, so only use networks you trust, or a VPN such
+as Tailscale.
+
+**Internet access** is off until you turn it on. Its link contains a separate, longer key, and anyone who has
+the link can control the computer. Traffic is encrypted between each device and Cloudflare, but it passes
+through Cloudflare's servers, which could technically read it. With Tailscale, only your own devices can.
 
 Windows doesn't allow remote control of UAC prompts, admin windows or Ctrl+Alt+Del.
 
@@ -83,5 +105,6 @@ Windows doesn't allow remote control of UAC prompts, admin windows or Ctrl+Alt+D
 --token KEY     fixed access key
 --output NAME   share one monitor only (eDP-1 on Wayland, 1/2/... on Windows and X11)
 --view-only     start with control off
+--internet      start with Internet access on and print the link
 --no-window     terminal only
 ```

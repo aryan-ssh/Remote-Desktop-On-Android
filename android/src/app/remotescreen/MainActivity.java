@@ -140,7 +140,8 @@ public class MainActivity extends Activity {
         col.addView(connect, clp);
 
         TextView help = text("Start Remote Screen on your computer and join the same Wi-Fi. "
-                + "Or scan the QR code in its window with your camera.", 13, T3, null);
+                + "Or scan the QR code in its window with your camera. "
+                + "Away from home? Turn on Internet access there first and use its link.", 13, T3, null);
         help.setLineSpacing(dp(3), 1f);
         help.setGravity(Gravity.CENTER);
         help.setPadding(dp(12), dp(18), dp(12), 0);
@@ -242,7 +243,7 @@ public class MainActivity extends Activity {
                 + (os.isEmpty() ? "" : "  ·  " + os);
         nameRecent(o.optString("host"), o.optInt("port", PORT), name);
         addRow(foundCard, row(R.drawable.ic_display, name, sub, true,
-                v -> open(o.optString("host"), o.optInt("port", PORT), name), null));
+                v -> open(o.optString("host"), o.optInt("port", PORT), name, false), null));
     }
 
     // ------------------------------------------------------------------ recent
@@ -250,11 +251,24 @@ public class MainActivity extends Activity {
         try { return new JSONArray(prefs.getString("recent", "[]")); } catch (Exception e) { return new JSONArray(); }
     }
 
-    static void remember(SharedPreferences prefs, String host, int port, String name) {
+    /** The port a link points to: https links (internet access) have none, and mean 443. */
+    static int portOf(Uri u) {
+        return u.getPort() > 0 ? u.getPort() : isHttps(u) ? 443 : PORT;
+    }
+
+    static boolean isHttps(Uri u) {
+        return "https".equalsIgnoreCase(u.getScheme());
+    }
+
+    static void remember(SharedPreferences prefs, Uri u) {
+        remember(prefs, u.getHost(), portOf(u), u.getHost(), isHttps(u));
+    }
+
+    static void remember(SharedPreferences prefs, String host, int port, String name, boolean https) {
         try {
             JSONArray old = new JSONArray(prefs.getString("recent", "[]"));
             JSONArray out = new JSONArray();
-            out.put(new JSONObject().put("host", host).put("port", port).put("name", name));
+            out.put(new JSONObject().put("host", host).put("port", port).put("name", name).put("https", https));
             for (int i = 0; i < old.length() && out.length() < 8; i++) {
                 JSONObject o = old.getJSONObject(i);
                 if (!(o.optString("host").equals(host) && o.optInt("port") == port)) out.put(o);
@@ -291,11 +305,13 @@ public class MainActivity extends Activity {
             if (o == null) continue;
             String host = o.optString("host");
             int port = o.optInt("port", PORT);
+            boolean https = o.optBoolean("https");
             String name = o.optString("name", host);
             final int idx = i;
-            String sub = name.equals(host) ? (port == PORT ? "" : ":" + port) : host + (port == PORT ? "" : ":" + port);
+            String portText = port == (https ? 443 : PORT) ? "" : ":" + port;
+            String sub = name.equals(host) ? (https ? "Internet link" : portText) : host + portText;
             addRow(recentCard, row(R.drawable.ic_history, name, sub.isEmpty() ? "Hold to remove" : sub, false,
-                    v -> open(host, port, name), v -> {
+                    v -> open(host, port, name, https), v -> {
                         confirm("Remove " + name + "?", "It will no longer appear in Recent.", "Remove", () -> {
                             JSONArray cur = recent();
                             cur.remove(idx);
@@ -308,11 +324,12 @@ public class MainActivity extends Activity {
     }
 
     // ------------------------------------------------------------------ open
-    private void open(String host, int port, String name) {
-        remember(prefs, host, port, name);
+    private void open(String host, int port, String name, boolean https) {
+        remember(prefs, host, port, name, https);
         String h = host.contains(":") ? "[" + host + "]" : host;  // IPv6
         Intent i = new Intent(this, ViewerActivity.class);
-        i.putExtra("url", "http://" + h + ":" + port + "/");
+        // no ":443", so the page keeps the origin its access key was saved under
+        i.putExtra("url", (https ? "https://" : "http://") + h + (https && port == 443 ? "" : ":" + port) + "/");
         startActivity(i);
     }
 
@@ -321,7 +338,8 @@ public class MainActivity extends Activity {
         if (s.isEmpty()) return;
         if (s.contains("://")) {  // pasted full link (may contain the key)
             Uri u = Uri.parse(s);
-            remember(prefs, u.getHost(), u.getPort() > 0 ? u.getPort() : PORT, u.getHost());
+            if (u.getHost() == null) return;
+            remember(prefs, u);
             startActivity(new Intent(this, ViewerActivity.class).putExtra("url", s));
             return;
         }
@@ -332,7 +350,9 @@ public class MainActivity extends Activity {
             host = s.substring(0, c);
             try { port = Integer.parseInt(s.substring(c + 1)); } catch (NumberFormatException ignored) { }
         }
-        open(host, port, host);
+        // an internet address typed without https://
+        boolean https = host.toLowerCase(java.util.Locale.ROOT).endsWith(".trycloudflare.com");
+        open(host, https ? 443 : port, host, https);
     }
 
     // ------------------------------------------------------------------ sheets
@@ -382,7 +402,7 @@ public class MainActivity extends Activity {
         LinearLayout body = new LinearLayout(this);
         Dialog d = sheet(body);
         body.addView(text("Connect by address", 19, T1, medium));
-        TextView sub = text("The address is shown in the Remote Screen window on the computer.", 14, T2, null);
+        TextView sub = text("Enter the address from the Remote Screen window on the computer, or paste its link.", 14, T2, null);
         sub.setPadding(0, dp(6), 0, dp(16));
         body.addView(sub);
         EditText input = new EditText(this);

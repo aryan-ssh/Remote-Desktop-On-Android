@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Remote Screen: share this computer's screen to a phone/browser on the LAN and control it.
+"""Remote Screen: share this computer's screen to a phone/browser and control it, on the LAN or over the internet.
 
 Runs on Linux (Hyprland/Sway/... via grim, or X11 via mss) and Windows (mss + SendInput).
 """
@@ -17,6 +17,7 @@ import subprocess
 import sys
 import time
 import webbrowser
+from collections import deque
 from pathlib import Path
 
 if sys.stdout is None:  # pythonw.exe / --noconsole builds have no console: log to a file instead
@@ -31,6 +32,7 @@ from aiohttp import WSMsgType, web  # noqa: E402
 
 import capture  # noqa: E402
 import inputs  # noqa: E402
+import tunnel  # noqa: E402
 
 VERSION = "1.2"
 log = logging.getLogger("remote-screen")
@@ -122,6 +124,43 @@ class Streamer:
             return self.seq, self.frame
 
 
+class Pacing:
+    """How many frames may be on their way to one viewer at once.
+
+    One at a time keeps the delay lowest, and is right for a LAN. Over the internet it would cap the frame rate
+    at one per round trip, so allow more while they don't queue up (the idea behind TCP Vegas).
+    """
+    def __init__(self, limit):
+        self.limit = limit
+        self.window = 1
+        self.sent = deque()
+        self.best = float("inf")
+        self.changed = asyncio.Event()
+
+    async def ready(self):
+        while len(self.sent) >= self.window:
+            self.changed.clear()
+            try:
+                await asyncio.wait_for(self.changed.wait(), 3)
+            except asyncio.TimeoutError:  # an ack got lost: carry on
+                self.sent.clear()
+
+    def on_send(self):
+        self.sent.append(time.monotonic())
+
+    def on_ack(self):
+        if not self.sent:
+            return
+        took = max(time.monotonic() - self.sent.popleft(), 1e-4)
+        self.best = min(self.best * 1.002, took)  # drifts up, to follow a connection that got slower
+        queued = self.window * (took - self.best) / took
+        if queued < 0.4:
+            self.window = min(self.window + 1, self.limit)
+        elif queued > 0.8:
+            self.window = max(self.window - 1, 1)
+        self.changed.set()
+
+
 # ---------------------------------------------------------------- LAN discovery (used by the Android app)
 class Discovery(asyncio.DatagramProtocol):
     def __init__(self, app):
@@ -211,9 +250,17 @@ class App:
         self.clients = {}  # ws -> info dict
         self.next_id = 1
         self.urls = []
+        self.tunnel = tunnel.Tunnel(config_path().parent, self.print_internet_link)
+        self.inet_key = None  # only valid for internet visitors, and only while internet access is on
+        self.inet_runner = None
+        self.inet_lock = asyncio.Lock()
+
+    @staticmethod
+    def random_key(length):
+        return "".join(secrets.choice("abcdefghjkmnpqrstuvwxyz23456789") for _ in range(length))
 
     def new_token(self):
-        tok = "".join(secrets.choice("abcdefghjkmnpqrstuvwxyz23456789") for _ in range(8))
+        tok = self.random_key(8)
         if not self.args.token:
             cfg = load_config()
             cfg["token"] = tok
@@ -222,6 +269,51 @@ class App:
             except OSError as e:
                 log.warning("could not save config: %s", e)
         return tok
+
+    # ---- internet access
+    async def set_internet(self, on):
+        """Publish the viewer through a tunnel, or stop doing so.
+
+        Tunnel traffic arrives from 127.0.0.1, just like this computer's own control panel. So it gets a
+        separate listener that has only the viewer on it, with a longer key of its own.
+        """
+        async with self.inet_lock:
+            if on and self.tunnel.state not in ("off", "error"):
+                return
+            self.inet_key = None  # from here on nobody new gets in
+            await self.disconnect([ws for ws, c in self.clients.items() if c["internet"]], 4002, b"disconnected by host")
+            await self.tunnel.stop()
+            if self.inet_runner:
+                await self.inet_runner.cleanup()
+                self.inet_runner = None
+            if not on:
+                return
+            app = web.Application(middlewares=[no_stale_cache])
+            self.add_viewer_routes(app, self.ws_internet)
+            self.inet_runner = web.AppRunner(app, access_log=None, shutdown_timeout=1)
+            await self.inet_runner.setup()
+            await web.TCPSite(self.inet_runner, "127.0.0.1", 0).start()
+            self.inet_key = self.random_key(20)
+            self.tunnel.start(self.inet_runner.addresses[0][1])
+
+    def internet_link(self):
+        if self.tunnel.state == "on" and self.inet_key:
+            return f"{self.tunnel.url}/?k={self.inet_key}"
+        return None
+
+    def print_internet_link(self):
+        print(f"\n  Internet link (anyone who has it can connect):\n\n    {self.internet_link()}\n", flush=True)
+
+    async def disconnect(self, sockets, code, message):
+        """Close viewers with a reason. It's queued behind picture data, so give it a moment to get there."""
+        closing = []
+        for ws in sockets:
+            if ws in self.clients:
+                task = asyncio.create_task(ws.close(code=code, message=message))
+                self.clients[ws]["closing"] = task  # serve_viewer waits for this before it drops the connection
+                closing.append(task)
+        if closing:
+            await asyncio.wait(closing, timeout=3)
 
     # ---- client websocket
     def handle(self, m):
@@ -267,16 +359,23 @@ class App:
                 pass
 
     async def ws(self, request):
+        return await self.serve_viewer(request)
+
+    async def ws_internet(self, request):
+        return await self.serve_viewer(request, internet=True)
+
+    async def serve_viewer(self, request, internet=False):
         ws = web.WebSocketResponse(heartbeat=15, max_msg_size=1 << 20, compress=False)
         await ws.prepare(request)
-        peer = request.remote
-        if not hmac.compare_digest(request.query.get("k", "").encode(), self.token.encode()):
+        peer = request.headers.get("Cf-Connecting-Ip", "internet")[:45] if internet else request.remote
+        key = self.inet_key if internet else self.token  # read after the handshake: it may just have changed
+        if not key or not hmac.compare_digest(request.query.get("k", "").encode(), key.encode()):
             log.warning("rejected %s (wrong access key)", peer)
             await asyncio.sleep(1)
             await ws.close(code=4001, message=b"bad token")
             return ws
 
-        info = {"id": self.next_id, "addr": peer, "since": time.time(),
+        info = {"id": self.next_id, "addr": peer, "since": time.time(), "internet": internet,
                 "agent": request.headers.get("User-Agent", "")[:200]}
         self.next_id += 1
         self.clients[ws] = info
@@ -285,19 +384,15 @@ class App:
             await self.inp.refresh()
         self.stream.viewers += 1
         self.stream.wake.set()
-        ack = asyncio.Event()
-        ack.set()
+        pacing = Pacing(6 if internet else 1)
 
         async def sender():
             seq = 0
             try:
                 while not ws.closed:
-                    try:
-                        await asyncio.wait_for(ack.wait(), 3)
-                    except asyncio.TimeoutError:
-                        pass
-                    ack.clear()
+                    await pacing.ready()
                     seq, frame = await self.stream.next_frame(seq)
+                    pacing.on_send()
                     await ws.send_bytes(frame)
             except (asyncio.CancelledError, ConnectionError):
                 pass
@@ -313,7 +408,7 @@ class App:
                 try:
                     m = json.loads(msg.data)
                     if m.get("t") == "ack":
-                        ack.set()
+                        pacing.on_ack()
                     else:
                         self.handle(m)
                         if m.get("t") == "cfg":
@@ -327,9 +422,16 @@ class App:
             if self.inp and not self.clients:
                 self.inp.release_all()
             log.info("client disconnected: %s", peer)
+        if "closing" in info:
+            await asyncio.wait([info["closing"]], timeout=3)
         return ws
 
     # ---- pages
+    def add_viewer_routes(self, app, ws_handler):
+        app.router.add_get("/", self.index)
+        app.router.add_get("/ws", ws_handler)
+        app.router.add_static("/static/", STATIC)
+
     async def index(self, request):
         return web.FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
 
@@ -356,8 +458,10 @@ class App:
             "input_error": self.input_error, "capture": self.cap_backend.name,
             "capture_error": self.stream.error,
             "input": getattr(self.inp, "name", None), "cfg": self.stream.cfg(),
-            "clients": [{"id": c["id"], "addr": c["addr"], "since": c["since"], "agent": c["agent"]}
+            "clients": [{k: c[k] for k in ("id", "addr", "since", "agent", "internet")}
                         for c in self.clients.values()],
+            "internet": {"state": self.tunnel.state, "percent": self.tunnel.percent,
+                         "error": self.tunnel.error, "url": self.internet_link()},
         })
 
     async def api_qr(self, request):
@@ -376,16 +480,18 @@ class App:
             if self.inp and not self.control:
                 self.inp.release_all()
             await self.broadcast({"t": "control", "on": self.control and self.inp is not None})
+        elif action == "internet":
+            await self.set_internet(bool(body.get("on")))
         elif action == "kick":
-            for ws, info in list(self.clients.items()):
-                if info["id"] == body.get("id"):
-                    await ws.close(code=4002, message=b"disconnected by host")
+            await self.disconnect([ws for ws, c in self.clients.items() if c["id"] == body.get("id")],
+                                  4002, b"disconnected by host")
         elif action == "newkey":
             if self.args.token:
                 raise web.HTTPConflict(text="key was fixed with --token")
             self.token = self.new_token()
-            for ws in list(self.clients):
-                await ws.close(code=4001, message=b"key changed")
+            if self.inet_key:
+                self.inet_key = self.random_key(20)
+            await self.disconnect(list(self.clients), 4001, b"key changed")
         elif action == "quit":
             asyncio.get_running_loop().call_later(0.3, self.stop)
         else:
@@ -416,10 +522,13 @@ class App:
                 lambda: Discovery(self), local_addr=("0.0.0.0", self.args.port), allow_broadcast=True)
         except OSError as e:
             log.warning("LAN discovery disabled: %s", e)
+        if self.args.internet:
+            await self.set_internet(True)
         if not self.args.no_window:
             loop.call_later(0.2, open_app_window, f"http://127.0.0.1:{self.args.port}/host")
 
     async def on_shutdown(self, app):
+        await self.set_internet(False)
         for ws in list(self.clients):  # don't let open viewers stall the exit
             await ws.close(code=1001, message=b"server stopped")
 
@@ -429,6 +538,14 @@ class App:
             app["discovery"].close()
         if self.inp:
             self.inp.close()
+
+
+@web.middleware
+async def no_stale_cache(request, handler):
+    resp = await handler(request)
+    if request.path.startswith("/static/"):
+        resp.headers["Cache-Control"] = "no-cache"  # revalidate, so updates show up right away
+    return resp
 
 
 # ---------------------------------------------------------------- control window
@@ -485,6 +602,8 @@ def main():
     p.add_argument("--quality", type=int, default=60, help="JPEG quality 10-95 (default 60)")
     p.add_argument("--scale", type=float, default=0.75, help="image scale (default 0.75)")
     p.add_argument("--view-only", action="store_true", help="start with remote control disabled")
+    p.add_argument("--internet", action="store_true",
+                   help="start with internet access on (a temporary https link through Cloudflare)")
     p.add_argument("--no-window", action="store_true", help="don't open the control window (terminal only)")
     p.add_argument("-v", "--verbose", action="store_true")
     args = p.parse_args()
@@ -505,22 +624,13 @@ def main():
         except (AttributeError, OSError):
             ctypes.windll.user32.SetProcessDPIAware()
 
-    @web.middleware
-    async def no_stale_cache(request, handler):
-        resp = await handler(request)
-        if request.path.startswith("/static/"):
-            resp.headers["Cache-Control"] = "no-cache"  # revalidate, so updates show up right away
-        return resp
-
     a = App(args)
     app = web.Application(middlewares=[no_stale_cache])
-    app.router.add_get("/", a.index)
-    app.router.add_get("/ws", a.ws)
+    a.add_viewer_routes(app, a.ws)
     app.router.add_get("/host", a.host_page)
     app.router.add_get("/api/status", a.api_status)
     app.router.add_get("/api/qr.svg", a.api_qr)
     app.router.add_post("/api/{action}", a.api_action)
-    app.router.add_static("/static/", STATIC)
     app.on_startup.append(a.on_startup)
     app.on_shutdown.append(a.on_shutdown)
     app.on_cleanup.append(a.on_cleanup)
