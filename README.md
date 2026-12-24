@@ -7,7 +7,7 @@ See and control your Linux or Windows computer from your phone or any browser, a
 ### 1. Get the code
 
 ```
-git clone https://github.com/pixel-Neko/Remote-Desktop-On-Android.git
+git clone https://github.com/aryan-ssh/Remote-Desktop-On-Android.git
 cd Remote-Desktop-On-Android
 ```
 
